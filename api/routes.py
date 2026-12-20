@@ -16,18 +16,18 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from api.auth import get_current_user, get_optional_user
 from api.database import (
     Appliance,
     Bill,
     Upload,
-    User,
     UserDailyObservation,
     UserHourlyObservation,
     UserProfile,
     get_db,
 )
+from api.workspaces import WorkspacePrincipal, get_workspace
 from model.isolation_forest import ScratchIsolationForest
+from model.metrics import mae, mape, r2_score, rmse
 from model.predict import predict_feeder
 from model.random_forest import ScratchRandomForestRegressor
 from model.ridge import ScratchRidgeRegression
@@ -148,7 +148,7 @@ def _source_payload(meter_id: str) -> dict[str, Any]:
     if meter_id == "user":
         return {
             "meter_id": "user",
-            "source": "Authenticated user's own data",
+            "source": "Anonymous workspace's own data",
             "source_type": "user_provided",
             "is_live_telemetry": False,
             "location": None,
@@ -179,16 +179,11 @@ def _source_payload(meter_id: str) -> dict[str, Any]:
 
 def _meter_context(
     meter_id: MeterSource,
-    user: User | None,
+    user: WorkspacePrincipal,
     db: Session,
 ) -> tuple[dict[str, Any], pd.DataFrame, pd.DataFrame | None]:
     source = _source_payload(meter_id)
     if meter_id == "user":
-        if user is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Authentication is required for meter_id=user.",
-            )
         observations = db.scalars(
             select(UserDailyObservation).where(
                 UserDailyObservation.user_id == user.id
@@ -242,7 +237,7 @@ def _meter_context(
 def _user_observation_eligibility(
     source: dict[str, Any],
     db: Session,
-    user: User,
+    user: WorkspacePrincipal,
 ) -> dict[str, Any] | None:
     if source["meter_id"] != "user":
         return None
@@ -269,7 +264,7 @@ def _user_observation_eligibility(
                     "No daily consumption data has been scanned; monthly bills "
                     "are tracked separately."
                     if bills_count
-                    else "No daily consumption data has been scanned for this account."
+                    else "No daily consumption data has been scanned for this workspace."
                 )
                 if no_observations
                 else (
@@ -309,15 +304,6 @@ def _empty_contract(
         "monthly_bills_count": monthly_bills_count,
         **source,
     }
-
-
-def _active_user(user: User | None) -> User:
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication is required for meter_id=user.",
-        )
-    return user
 
 
 def _valid_observed_daily(daily: pd.DataFrame) -> pd.DataFrame:
@@ -373,23 +359,27 @@ def _iso_date(value: Any) -> str:
 
 def _empty_or_insufficient(
     meter_id: MeterSource,
-    user: User | None,
+    user: WorkspacePrincipal,
     db: Session,
     source: dict[str, Any],
 ) -> dict[str, Any] | None:
     if meter_id != "user":
         return None
-    return _user_observation_eligibility(source, db, _active_user(user))
+    return _user_observation_eligibility(source, db, user)
 
 
 @router.get("/profile")
 def get_profile(
-    user: User = Depends(get_current_user),
+    user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     tariff = _tariff_for_user(db, user.id)
     return {
-        "user": {"id": user.id, "email": user.email},
+        "user": {
+            "id": user.id,
+            "email": None,
+            "workspace_id": user.workspace_id,
+        },
         "tariff": tariff,
         "is_sample_tariff": tariff["is_sample_tariff"],
     }
@@ -398,7 +388,7 @@ def get_profile(
 @router.put("/profile")
 def update_profile(
     update: TariffUpdate,
-    user: User = Depends(get_current_user),
+    user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     profile = db.scalar(
@@ -416,13 +406,12 @@ def update_profile(
 @router.get("/dashboard/summary")
 def dashboard_summary(
     meter_id: MeterSource = Query(default="MH01"),
-    current_user: User | None = Depends(get_optional_user),
+    current_user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     source, raw_daily, _ = _meter_context(meter_id, current_user, db)
     if meter_id == "user":
-        user = _active_user(current_user)
-        empty = _empty_or_insufficient(meter_id, user, db, source)
+        empty = _empty_or_insufficient(meter_id, current_user, db, source)
         if empty is not None:
             return empty
     daily = _valid_observed_daily(raw_daily)
@@ -469,20 +458,19 @@ def dashboard_summary(
 @router.get("/analytics/overview")
 def analytics_overview(
     meter_id: MeterSource = Query(default="MH01"),
-    current_user: User | None = Depends(get_optional_user),
+    current_user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     source, raw_daily, hourly = _meter_context(meter_id, current_user, db)
     if meter_id == "user":
-        user = _active_user(current_user)
-        empty = _empty_or_insufficient(meter_id, user, db, source)
+        empty = _empty_or_insufficient(meter_id, current_user, db, source)
         if empty is not None:
             return {
                 **empty,
                 "hourly_aggregations": [],
                 "daily_aggregations": [],
                 "monthly_aggregations": [],
-                "monthly_bills": _user_bills(db, user.id),
+                "monthly_bills": _user_bills(db, current_user.id),
             }
     daily = _valid_observed_daily(raw_daily)
     if daily.empty:
@@ -560,13 +548,12 @@ def analytics_overview(
 @router.get("/analytics/statistics")
 def analytics_statistics(
     meter_id: MeterSource = Query(default="MH01"),
-    current_user: User | None = Depends(get_optional_user),
+    current_user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     source, daily, _ = _meter_context(meter_id, current_user, db)
     if meter_id == "user":
-        user = _active_user(current_user)
-        empty = _empty_or_insufficient(meter_id, user, db, source)
+        empty = _empty_or_insufficient(meter_id, current_user, db, source)
         if empty is not None:
             return {**empty, "statistics": None}
     if meter_id != "user":
@@ -739,13 +726,12 @@ def _next_user_features(
 def forecast(
     meter_id: MeterSource = Query(default="MH01"),
     horizon: int = Query(default=1, ge=1, le=30),
-    current_user: User | None = Depends(get_optional_user),
+    current_user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     source, daily, _ = _meter_context(meter_id, current_user, db)
     if meter_id == "user":
-        user = _active_user(current_user)
-        empty = _empty_or_insufficient(meter_id, user, db, source)
+        empty = _empty_or_insufficient(meter_id, current_user, db, source)
         if empty is not None:
             return empty
         forecasts = _recursive_user_forecast(daily, horizon)
@@ -761,6 +747,45 @@ def forecast(
         "total_predicted_consumption_kwh": float(
             sum(row["ensemble_prediction_kwh"] for row in forecasts)
         ),
+    }
+
+
+def _ensemble_test_metrics(meter_id: str) -> dict[str, float]:
+    path = REPORTS_DIR / "test_predictions.csv"
+    try:
+        predictions = pd.read_csv(path)
+    except FileNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Persisted test predictions are unavailable.",
+        ) from error
+    required = {
+        "feeder_id",
+        "actual_kwh",
+        "ridge_prediction_kwh",
+        "random_forest_prediction_kwh",
+    }
+    if not required.issubset(predictions.columns):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Persisted test predictions do not match the expected schema.",
+        )
+    rows = predictions.loc[predictions["feeder_id"] == meter_id]
+    if rows.empty:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Test predictions for {meter_id} are unavailable.",
+        )
+    actual = rows["actual_kwh"].to_numpy(dtype=float)
+    ensemble = (
+        rows["ridge_prediction_kwh"].to_numpy(dtype=float)
+        + rows["random_forest_prediction_kwh"].to_numpy(dtype=float)
+    ) / 2
+    return {
+        "mae": mae(actual, ensemble),
+        "rmse": rmse(actual, ensemble),
+        "mape": mape(actual, ensemble),
+        "r2": r2_score(actual, ensemble),
     }
 
 
@@ -788,26 +813,38 @@ def model_inspection() -> dict[str, Any]:
             "source": PROVENANCE_NAME,
             "location": METER_INFO[meter_id]["location"],
             "ridge": {
-                "implementation": "ScratchRidgeRegression",
+                "implementation": "Custom NumPy (L2 Ridge)",
                 "alpha": metadata["selected_ridge_alpha"],
                 "validation_rmse": metadata["ridge_validation_rmse"],
                 "test_metrics": metrics[meter_id]["models"]["ridge"],
+                "train_metrics": metrics[meter_id]["train_metrics"]["ridge"],
+                "validation_metrics": metrics[meter_id]["validation_metrics"]["ridge"],
             },
             "random_forest": {
-                "implementation": "ScratchRandomForestRegressor",
+                "implementation": "Custom NumPy (CART Ensemble)",
                 **metadata["selected_random_forest"],
                 "validation_rmse": metadata["random_forest_validation_rmse"],
                 "test_metrics": metrics[meter_id]["models"]["random_forest"],
+                "train_metrics": metrics[meter_id]["train_metrics"]["random_forest"],
+                "validation_metrics": metrics[meter_id]["validation_metrics"]["random_forest"],
+            },
+            "ensemble": {
+                "implementation": "Equal-weight Ridge + Random Forest mean",
+                "test_metrics": _ensemble_test_metrics(meter_id),
             },
             "isolation_forest": {
-                "implementation": "ScratchIsolationForest",
+                "implementation": "Custom NumPy (Isolation Trees)",
                 "contamination": 0.05,
                 "anomaly_test_count": metrics[meter_id]["anomaly_count"],
                 "anomaly_test_samples": metrics[meter_id]["anomaly_test_samples"],
                 "anomaly_test_rate": metrics[meter_id]["anomaly_rate"],
             },
+            "scaler": {"implementation": "Custom NumPy StandardScaler"},
             "training_samples": metrics[meter_id]["training_samples"],
+            "train_samples": metrics[meter_id]["train_samples"],
+            "validation_samples": metrics[meter_id]["validation_samples"],
             "test_samples": metrics[meter_id]["test_samples"],
+            "final_fit_samples": metrics[meter_id]["final_fit_samples"],
         }
     return {"status": "ok", "models": models}
 
@@ -839,13 +876,12 @@ def ml_report() -> dict[str, Any]:
 @router.get("/ml/anomalies")
 def anomalies(
     meter_id: MeterSource = Query(default="MH01"),
-    current_user: User | None = Depends(get_optional_user),
+    current_user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     source, daily, hourly = _meter_context(meter_id, current_user, db)
     if meter_id == "user":
-        user = _active_user(current_user)
-        empty = _empty_or_insufficient(meter_id, user, db, source)
+        empty = _empty_or_insufficient(meter_id, current_user, db, source)
         if empty is not None:
             return empty
         complete_daily = _valid_observed_daily(daily)
@@ -1000,7 +1036,7 @@ def _parse_user_csv(content: bytes) -> tuple[pd.DataFrame, pd.DataFrame, int]:
 @router.post("/ingestion/upload-csv", status_code=status.HTTP_201_CREATED)
 async def upload_csv(
     file: UploadFile = File(...),
-    user: User = Depends(get_current_user),
+    user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     filename = Path(file.filename or "upload.csv").name[:255]
@@ -1065,7 +1101,7 @@ async def upload_csv(
 
 @router.get("/ingestion/uploads")
 def list_uploads(
-    user: User = Depends(get_current_user),
+    user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     uploads = db.scalars(
@@ -1090,7 +1126,7 @@ def list_uploads(
 @router.delete("/ingestion/uploads/{upload_id}")
 def delete_upload(
     upload_id: int,
-    user: User = Depends(get_current_user),
+    user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, bool]:
     upload = db.scalar(
@@ -1148,7 +1184,7 @@ def _user_bills(db: Session, user_id: int) -> list[dict[str, Any]]:
 
 @router.get("/bills")
 def get_bills(
-    user: User = Depends(get_current_user),
+    user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     return {"bills": _user_bills(db, user.id)}
@@ -1157,7 +1193,7 @@ def get_bills(
 @router.post("/bills", status_code=status.HTTP_201_CREATED)
 def create_bill(
     request: BillCreate,
-    user: User = Depends(get_current_user),
+    user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     bill = Bill(user_id=user.id, **request.model_dump())
@@ -1170,7 +1206,7 @@ def create_bill(
 @router.delete("/bills/{bill_id}")
 def delete_bill(
     bill_id: int,
-    user: User = Depends(get_current_user),
+    user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, bool]:
     bill = db.scalar(select(Bill).where(Bill.id == bill_id, Bill.user_id == user.id))
@@ -1183,7 +1219,7 @@ def delete_bill(
 
 @router.get("/appliances")
 def get_appliances(
-    user: User = Depends(get_current_user),
+    user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     appliances = db.scalars(
@@ -1206,7 +1242,7 @@ def get_appliances(
 @router.post("/appliances", status_code=status.HTTP_201_CREATED)
 def create_appliance(
     request: ApplianceCreate,
-    user: User = Depends(get_current_user),
+    user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     appliance = Appliance(user_id=user.id, **request.model_dump())
@@ -1225,7 +1261,7 @@ def create_appliance(
 @router.delete("/appliances/{appliance_id}")
 def delete_appliance(
     appliance_id: int,
-    user: User = Depends(get_current_user),
+    user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, bool]:
     appliance = db.scalar(
@@ -1242,14 +1278,14 @@ def delete_appliance(
 
 def _source_daily_or_empty(
     meter_id: MeterSource,
-    current_user: User | None,
+    current_user: WorkspacePrincipal,
     db: Session,
 ) -> tuple[dict[str, Any], pd.DataFrame, dict[str, Any] | None]:
     source, daily, _ = _meter_context(meter_id, current_user, db)
     empty = None
     if meter_id == "user":
         empty = _empty_or_insufficient(
-            meter_id, _active_user(current_user), db, source
+            meter_id, current_user, db, source
         )
     return source, daily, empty
 
@@ -1258,7 +1294,7 @@ def _source_daily_or_empty(
 def simulate_savings(
     request: SavingsRequest,
     meter_id: MeterSource = Query(default="MH01"),
-    current_user: User | None = Depends(get_optional_user),
+    current_user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     source, raw_daily, empty = _source_daily_or_empty(meter_id, current_user, db)
@@ -1298,7 +1334,7 @@ def simulate_savings(
 @router.get("/recommendations")
 def recommendations(
     meter_id: MeterSource = Query(default="MH01"),
-    current_user: User | None = Depends(get_optional_user),
+    current_user: WorkspacePrincipal = Depends(get_workspace),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     source, raw_daily, empty = _source_daily_or_empty(meter_id, current_user, db)

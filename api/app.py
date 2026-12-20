@@ -11,7 +11,6 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from api.auth import auth_router
 from api.database import init_db
 from api.routes import router
 
@@ -41,8 +40,8 @@ def create_app() -> FastAPI:
         title="WattWise AI API",
         version="2.0.0",
         description=(
-            "Historical CEEW feeder analytics and authenticated, source-isolated "
-            "personal energy data."
+            "Historical CEEW feeder analytics and source-isolated anonymous "
+            "workspace energy data."
         ),
         lifespan=lifespan,
     )
@@ -58,7 +57,6 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    application.include_router(auth_router)
     application.include_router(router)
     application.mount(
         "/reports/figures",

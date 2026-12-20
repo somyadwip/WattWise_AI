@@ -72,7 +72,7 @@ export default function IngestionPage() {
       });
       setBillForm({ period_start: "", period_end: "", consumption_kwh: "", amount_inr: "" });
       bills.setData(await api<BillsResponse>("/api/bills"));
-      setMessage("Monthly bill saved to your account.");
+      setMessage("Monthly bill saved to this workspace.");
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -100,17 +100,24 @@ export default function IngestionPage() {
 
   return (
     <>
-      <PageHeader eyebrow="PERSONAL DATA" title="Data ingestion" description="Upload daily CSV observations or track monthly bills. Your data is isolated to your account." />
+      <PageHeader eyebrow="PERSONAL DATA" title="Data ingestion" description="Upload daily CSV observations or track monthly bills. Your data is isolated to this anonymous workspace." />
       {error && <ErrorBanner message={error} />}
       {message && <div className="success-banner">{message}</div>}
       <div className="ingestion-grid">
         <Card>
           <div className="card-heading"><div><h2>Upload daily consumption CSV</h2><p>CSV needs a date or timestamp and a consumption_kwh, kWh, or t_kWh column.</p></div><FileUp size={19} /></div>
           <form onSubmit={uploadFile} className="form-stack">
-            <label className="file-drop">
+            <label
+              className="file-drop"
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault();
+                setFile(event.dataTransfer.files[0] || null);
+              }}
+            >
               <FileUp size={22} />
-              <span>{file ? file.name : "Choose a CSV file"}</span>
-              <small>Daily observations · up to 10 MB</small>
+              <span>{file ? file.name : "Drop a CSV here or browse files"}</span>
+              <small>Timestamp + consumption_kwh · daily observations · up to 10 MB</small>
               <input type="file" accept=".csv,text/csv" onChange={(event) => setFile(event.target.files?.[0] || null)} />
             </label>
             <div className="notice-box"><b>Forecasting eligibility</b><span>15+ valid chronological observed days are required. Cumulative meter readings are not accepted as daily consumption.</span></div>

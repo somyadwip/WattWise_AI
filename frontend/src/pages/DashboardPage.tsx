@@ -1,8 +1,8 @@
 import { ArrowUpRight, CalendarDays, Coins, Gauge, TrendingUp } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useSource } from "../context/SourceContext";
-import { meterQuery, type EmptyResponse, type SourceMetadata } from "../lib/api";
+import { isEmptyDataResponse, meterQuery, type EmptyResponse, type SourceMetadata } from "../lib/api";
 import { Card, EmptyState, ErrorBanner, formatKwh, KpiCard, Loading, PageHeader, SourceBanner, useResource } from "../components/ui";
 
 interface DashboardResponse extends Partial<SourceMetadata>, Partial<EmptyResponse> {
@@ -21,6 +21,7 @@ export default function DashboardPage() {
   const { meterId } = useSource();
   const navigate = useNavigate();
   const { data, error, loading } = useResource<DashboardResponse>(`/api/dashboard/summary?${meterQuery(meterId)}`);
+  const empty = isEmptyDataResponse(data);
 
   return (
     <>
@@ -28,8 +29,8 @@ export default function DashboardPage() {
       {error && <ErrorBanner message={error} />}
       {data && <SourceBanner meterId={meterId} source={data.source} coverage={data.coverage} />}
       {loading && <Loading />}
-      {!loading && data?.has_data === false && <EmptyState reason={data.reason} onUpload={() => navigate("/ingestion")} />}
-      {!loading && data?.has_data && data.kpis && (
+      {!loading && empty && <EmptyState reason={data?.reason} onUpload={() => navigate("/ingestion")} />}
+      {!loading && data?.has_data && !empty && data.kpis && (
         <>
           <div className="kpi-grid">
             <KpiCard label="Complete observed days" value={String(data.kpis.observed_days)} note="Valid dates included in KPIs" icon={<CalendarDays size={18} />} />
@@ -42,13 +43,14 @@ export default function DashboardPage() {
               <div className="card-heading"><div><h2>Recent consumption</h2><p>Daily energy use · latest observations</p></div><Link to="/analytics" className="text-link">Explore analytics <ArrowUpRight size={15} /></Link></div>
               <div className="chart-wrap">
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={data.recent_consumption || []} margin={{ top: 10, right: 12, left: -16, bottom: 0 }}>
-                    <CartesianGrid stroke="#e9eff3" vertical={false} />
+                  <AreaChart data={data.recent_consumption || []} margin={{ top: 10, right: 12, left: -16, bottom: 0 }}>
+                    <defs><linearGradient id="dashboardFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#10b981" stopOpacity={0.28} /><stop offset="95%" stopColor="#10b981" stopOpacity={0.015} /></linearGradient></defs>
+                    <CartesianGrid stroke="#e9eff3" strokeDasharray="4 5" vertical={false} />
                     <XAxis dataKey="date" tickFormatter={(value: string) => value.slice(5)} tickLine={false} axisLine={false} minTickGap={32} />
                     <YAxis tickLine={false} axisLine={false} />
                     <Tooltip formatter={(value) => [`${Number(value).toFixed(2)} kWh`, "Consumption"]} labelFormatter={(label) => `Date: ${label}`} />
-                    <Line type="monotone" dataKey="consumption_kwh" stroke="#059669" strokeWidth={2.5} dot={false} activeDot={{ r: 4 }} />
-                  </LineChart>
+                    <Area type="monotone" dataKey="consumption_kwh" stroke="#10b981" strokeWidth={2.5} fill="url(#dashboardFill)" dot={false} activeDot={{ r: 4, fill: "#06b6d4", stroke: "#fff", strokeWidth: 2 }} />
+                  </AreaChart>
                 </ResponsiveContainer>
               </div>
             </Card>
@@ -63,7 +65,7 @@ export default function DashboardPage() {
         </>
       )}
       {!loading && data?.has_data === undefined && !error && <Card><p>Dashboard data is not available.</p></Card>}
-      {meterId === "user" && data?.has_data === false && <div className="subtle-note">Monthly bills are tracked separately and do not count toward the 15-day daily ML history requirement.</div>}
+      {meterId === "user" && empty && <div className="subtle-note">Monthly bills are tracked separately and do not count toward the 15-day daily ML history requirement.</div>}
     </>
   );
 }

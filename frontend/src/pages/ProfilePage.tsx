@@ -1,6 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, errorMessage } from "../lib/api";
-import { useAuth } from "../context/AuthContext";
 import { Card, ErrorBanner, PageHeader, useResource } from "../components/ui";
 
 interface Tier { up_to_kwh: number | null; rate_inr_per_kwh: number }
@@ -11,10 +10,9 @@ interface Tariff {
   fixed_monthly_charge_inr: number;
   tiers: Tier[];
 }
-interface Profile { user: { id: number; email: string }; tariff: Tariff; is_sample_tariff: boolean }
+interface Profile { user: { id: number; email: null; workspace_id: string }; tariff: Tariff; is_sample_tariff: boolean }
 
 export default function ProfilePage() {
-  const { user } = useAuth();
   const { data, error: loadError } = useResource<Profile>("/api/profile");
   const [tariff, setTariff] = useState<Tariff | null>(null);
   const [sanctionedLoad, setSanctionedLoad] = useState("");
@@ -27,8 +25,10 @@ export default function ProfilePage() {
     if (data) setTariff({ ...data.tariff, tiers: data.tariff.tiers.map((tier) => ({ ...tier })) });
   }, [data]);
   useEffect(() => {
-    if (user) setSanctionedLoad(localStorage.getItem(`wattwise_sanctioned_load_${user.id}`) || "");
-  }, [user]);
+    if (data?.user.workspace_id) {
+      setSanctionedLoad(localStorage.getItem(`wattwise_sanctioned_load_${data.user.workspace_id}`) || "");
+    }
+  }, [data?.user.workspace_id]);
 
   function updateTier(index: number, field: keyof Tier, value: string) {
     if (!tariff) return;
@@ -58,9 +58,10 @@ export default function ProfilePage() {
           })),
         }),
       });
-      if (user) {
-        if (sanctionedLoad) localStorage.setItem(`wattwise_sanctioned_load_${user.id}`, sanctionedLoad);
-        else localStorage.removeItem(`wattwise_sanctioned_load_${user.id}`);
+      if (data?.user.workspace_id) {
+        const key = `wattwise_sanctioned_load_${data.user.workspace_id}`;
+        if (sanctionedLoad) localStorage.setItem(key, sanctionedLoad);
+        else localStorage.removeItem(key);
       }
       setTariff(saved.tariff);
       setCustomTariffSaved(true);
@@ -78,14 +79,14 @@ export default function ProfilePage() {
 
   return (
     <>
-      <PageHeader eyebrow="ACCOUNT SETTINGS" title="Profile & tariff" description="Manage your account details and the tariff used for bill estimates." />
+      <PageHeader eyebrow="WORKSPACE SETTINGS" title="Profile & tariff" description="Manage this browser workspace and the tariff used for bill estimates." />
       {error && <ErrorBanner message={error} />}
       {message && <div className="success-banner">{message}</div>}
       {isSample && <div className="notice-box"><b>Sample / Prototype Benchmark Defaults</b><span>UPPCL Domestic LMV-1 rates are a benchmark estimate only. Edit the values to match your bill before relying on estimates.</span></div>}
       <div className="profile-grid">
-        <Card><h2>Account</h2><p className="profile-email">{data?.user.email}</p><p className="quiet-text">Personal data and settings are scoped to this authenticated account.</p></Card>
+        <Card><h2>Anonymous workspace</h2><p className="profile-email">{data?.user.workspace_id}</p><p className="quiet-text">Bills, uploads, appliances, and tariff settings are isolated to this workspace ID. Keep this browser’s local storage to return to the same workspace.</p></Card>
         <Card>
-          <div className="card-heading"><div><h2>Tariff & sanctioned load</h2><p>Tariff inputs are saved to your account. Sanctioned load is stored locally in this browser.</p></div><span className={`status-tag ${isSample ? "warn" : ""}`}>{isSample ? "Sample benchmark" : "Custom tariff"}</span></div>
+          <div className="card-heading"><div><h2>Tariff & sanctioned load</h2><p>Tariff inputs are saved to this workspace. Sanctioned load is stored locally in this browser.</p></div><span className={`status-tag ${isSample ? "warn" : ""}`}>{isSample ? "Sample benchmark" : "Custom tariff"}</span></div>
           <form onSubmit={save} className="form-stack">
             <label>Tariff name<input value={tariff.name} onChange={(event) => setTariff({ ...tariff, name: event.target.value })} /></label>
             <label>Fixed monthly charge (₹)<input type="number" min="0" step="any" value={tariff.fixed_monthly_charge_inr} onChange={(event) => setTariff({ ...tariff, fixed_monthly_charge_inr: Number(event.target.value) })} /></label>

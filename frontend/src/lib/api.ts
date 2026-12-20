@@ -21,20 +21,30 @@ export interface EmptyResponse extends Partial<SourceMetadata> {
   monthly_bills_count?: number;
 }
 
+export function isEmptyDataResponse(
+  value: { has_data?: boolean; status?: string } | null | undefined,
+): boolean {
+  return Boolean(
+    value &&
+      (value.has_data === false ||
+        value.status === "empty" ||
+        value.status === "insufficient_data"),
+  );
+}
+
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
-const TOKEN_KEY = "wattwise_access_token";
+const WORKSPACE_KEY = "wattwise.workspace_id";
 
 export function apiUrl(path: string): string {
   return `${API_BASE}${path}`;
 }
 
-export function getToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
-}
-
-export function setToken(token: string | null): void {
-  if (token) localStorage.setItem(TOKEN_KEY, token);
-  else localStorage.removeItem(TOKEN_KEY);
+export function getWorkspaceId(): string {
+  const saved = localStorage.getItem(WORKSPACE_KEY);
+  if (saved) return saved;
+  const workspaceId = crypto.randomUUID();
+  localStorage.setItem(WORKSPACE_KEY, workspaceId);
+  return workspaceId;
 }
 
 export async function api<T>(
@@ -42,8 +52,7 @@ export async function api<T>(
   init: RequestInit = {},
 ): Promise<T> {
   const headers = new Headers(init.headers);
-  const token = getToken();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  headers.set("X-Workspace-Id", getWorkspaceId());
   if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }

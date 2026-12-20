@@ -97,11 +97,22 @@ export function SourceBanner({ meterId, source, coverage }: {
   source?: string;
   coverage?: Record<string, number | string> | null;
 }) {
+  const calendarDays = Number(coverage?.calendar_days) || 0;
+  const completeDays = Number(coverage?.complete_observed_days) || 0;
+  const incompleteDays = Number(coverage?.incomplete_observed_days) || 0;
+  const missingDays = Number(coverage?.missing_calendar_days) || 0;
+  const segmentWidth = (count: number) => `${calendarDays ? (count / calendarDays) * 100 : 0}%`;
   if (meterId === "user") {
     return (
-      <div className="source-banner personal">
-        <span className="source-dot" />
-        <div><strong>My Data (user)</strong><small>Authenticated account data only · private to your account</small></div>
+      <div className="source-banner hero-banner personal">
+        <div className="hero-heading">
+          <div className="hero-copy">
+            <small className="hero-kicker">PERSONAL WORKSPACE</small>
+            <strong>My Data</strong>
+            <span>Anonymous workspace data only · no CEEW fallback</span>
+          </div>
+          <span className="hero-badge">Workspace isolated</span>
+        </div>
       </div>
     );
   }
@@ -109,18 +120,31 @@ export function SourceBanner({ meterId, source, coverage }: {
     ? "Mathura (Peri-Urban)"
     : "Bareilly (Urban Municipal)";
   return (
-    <div className="source-banner">
-      <span className="source-dot" />
-      <div className="source-copy">
-        <strong>{locality}</strong>
-        <small>{source || "CEEW Historical Study (2019–2021)"} · historical study, not live utility telemetry</small>
-        {coverage && (
-          <div className="coverage-line">
-            {`Coverage: ${coverage.calendar_days} calendar days · ${coverage.observed_dates} observed dates · ${coverage.complete_observed_days} complete observed days · ${coverage.incomplete_observed_days} incomplete observed days · ${coverage.missing_calendar_days} missing calendar days`}
-          </div>
-        )}
+    <div className="source-banner hero-banner">
+      <div className="hero-heading">
+        <div className="hero-copy">
+          <small className="hero-kicker">{meterId} · HISTORICAL FEEDER</small>
+          <strong>{locality}</strong>
+          <span>{source || "CEEW Historical Study (2019–2021)"} · Historical research, not live utility telemetry</span>
+        </div>
+        <span className="hero-badge">CEEW Historical Study (2019–2021)</span>
       </div>
-      <span className="provenance-badge">CEEW Historical Study (2019–2021)</span>
+      {coverage && (
+        <div className="coverage-panel">
+          <div className="coverage-heading"><span>Data coverage</span><b>{calendarDays} calendar days</b></div>
+          <div className="coverage-bar" role="img" aria-label={`${completeDays} complete observed days, ${incompleteDays} incomplete observed days, ${missingDays} missing calendar days`}>
+            <i className="coverage-complete" style={{ width: segmentWidth(completeDays) }} />
+            <i className="coverage-incomplete" style={{ width: segmentWidth(incompleteDays) }} />
+            <i className="coverage-missing" style={{ width: segmentWidth(missingDays) }} />
+          </div>
+          <div className="coverage-legend">
+            <span><i className="legend-complete" />{completeDays} complete observed days</span>
+            <span><i className="legend-incomplete" />{incompleteDays} incomplete observed days</span>
+            <span><i className="legend-missing" />{missingDays} missing calendar days</span>
+            <span>{coverage.observed_dates} observed dates</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

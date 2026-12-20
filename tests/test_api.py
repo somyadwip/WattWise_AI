@@ -15,7 +15,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("WATTWISE_JWT_SECRET", "test-signing-key-with-at-least-32-bytes")
     monkeypatch.delenv("WATTWISE_CORS_ORIGINS", raising=False)
     configure_database(f"sqlite:///{tmp_path / 'api-test.sqlite'}")
     application = create_app()
@@ -24,22 +23,11 @@ def client(tmp_path, monkeypatch):
     configure_database("sqlite://")
 
 
-def _register(client: TestClient, email: str) -> tuple[dict, dict[str, str]]:
-    response = client.post(
-        "/api/auth/register",
-        json={"email": email, "password": "a-strong-password"},
-    )
-    assert response.status_code == 201, response.text
-    payload = response.json()
-    return payload, {"Authorization": f"Bearer {payload['access_token']}"}
-
-
 def test_health_check_creates_data_directory_and_uses_configured_cors(
     tmp_path, monkeypatch
 ):
     origin = "https://wattwise-web.onrender.com"
     data_directory = tmp_path / "startup-data"
-    monkeypatch.setenv("WATTWISE_JWT_SECRET", "test-signing-key-with-at-least-32-bytes")
     monkeypatch.setenv("WATTWISE_CORS_ORIGINS", f" {origin}, https://another.example ")
     monkeypatch.setattr(app_module, "DATA_DIR", data_directory)
     configure_database(f"sqlite:///{tmp_path / 'deployment-test.sqlite'}")
@@ -60,6 +48,19 @@ def test_health_check_allows_default_vite_origins(client):
     )
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+def test_cors_allows_anonymous_workspace_header(client):
+    response = client.options(
+        "/api/profile",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "x-workspace-id",
+        },
+    )
+    assert response.status_code == 200
+    assert "x-workspace-id" in response.headers["access-control-allow-headers"].lower()
 
 
 @pytest.mark.parametrize(
@@ -153,14 +154,33 @@ def test_historical_statistics_forecasts_anomalies_and_reports_are_available(cli
     )
 
     models = client.get("/api/ml/models").json()
-    assert models["models"]["MH01"]["ridge"]["implementation"] == "ScratchRidgeRegression"
+    mh01_models = models["models"]["MH01"]
+    assert mh01_models["ridge"]["implementation"] == "Custom NumPy (L2 Ridge)"
+    assert mh01_models["random_forest"]["implementation"] == "Custom NumPy (CART Ensemble)"
+    assert mh01_models["isolation_forest"]["implementation"] == "Custom NumPy (Isolation Trees)"
+    assert mh01_models["scaler"]["implementation"] == "Custom NumPy StandardScaler"
+    assert mh01_models["train_samples"] == 268
+    assert mh01_models["validation_samples"] == 57
+    assert mh01_models["test_samples"] == 58
+    assert mh01_models["ridge"]["train_metrics"]["mae"] > 0
+    assert mh01_models["ridge"]["validation_metrics"]["mae"] > 0
+    assert mh01_models["ensemble"]["implementation"].startswith("Equal-weight")
+    assert set(mh01_models["ensemble"]["test_metrics"]) == {
+        "mae",
+        "rmse",
+        "mape",
+        "r2",
+    }
     report = client.get("/api/reports/ml").json()
     assert "WattWise AI" in report["report"]
+    assert "Phase 1" not in report["report"]
+    assert "Scratch" not in report["report"]
+    assert "from-scratch" not in report["report"].lower()
     assert "MH01_daily.png" in report["figures"]
 
 
-def test_new_user_source_endpoints_return_non_leaking_empty_contract(client):
-    _, headers = _register(client, "empty@example.test")
+def test_fresh_anonymous_workspace_returns_non_leaking_empty_contract(client):
+    headers = {"X-Workspace-Id": "fresh-empty-workspace"}
     endpoints = [
         "/api/dashboard/summary",
         "/api/analytics/overview",
@@ -191,26 +211,31 @@ def test_new_user_source_endpoints_return_non_leaking_empty_contract(client):
         assert body["source_type"] == "user_provided", (endpoint, body)
 
 
-def test_users_cannot_read_or_delete_each_others_bills_uploads_or_profile(client):
-    user_a, headers_a = _register(client, "a@example.test")
-    user_b, headers_b = _register(client, "b@example.test")
+    assert client.get("/api/profile", headers=headers).json()["user"][
+        "workspace_id"
+    ] == "fresh-empty-workspace"
+    assert client.post("/api/auth/login", json={}).status_code == 404
+
+
+def test_anonymous_workspaces_are_open_and_isolated(client):
+    headers_a = {"X-Workspace-Id": "workspace-a"}
+    headers_b = {"X-Workspace-Id": "workspace-b"}
 
     bill = client.post(
         "/api/bills",
-        headers=headers_a,
         json={
             "period_start": "2026-01-01",
             "period_end": "2026-01-31",
             "consumption_kwh": 123.4,
             "amount_inr": 500,
         },
+        headers=headers_a,
     )
     assert bill.status_code == 201
     bill_id = bill.json()["id"]
 
     custom_profile = client.put(
         "/api/profile",
-        headers=headers_a,
         json={
             "name": "A custom tariff",
             "fixed_monthly_charge_inr": 10,
@@ -219,14 +244,17 @@ def test_users_cannot_read_or_delete_each_others_bills_uploads_or_profile(client
                 {"up_to_kwh": None, "rate_inr_per_kwh": 3},
             ],
         },
+        headers=headers_a,
     )
     assert custom_profile.status_code == 200
-    assert client.get("/api/profile", headers=headers_a).json()[
-        "is_sample_tariff"
-    ] is False
+    profile_a = client.get("/api/profile", headers=headers_a).json()
+    assert profile_a["is_sample_tariff"] is False
+    assert profile_a["user"]["email"] is None
+    assert profile_a["user"]["workspace_id"] == "workspace-a"
     profile_b = client.get("/api/profile", headers=headers_b).json()
     assert profile_b["is_sample_tariff"] is True
     assert profile_b["tariff"]["name"] != "A custom tariff"
+    assert profile_b["user"]["workspace_id"] == "workspace-b"
 
     csv_content = (
         "x_Timestamp,t_kWh\n"
@@ -253,6 +281,23 @@ def test_users_cannot_read_or_delete_each_others_bills_uploads_or_profile(client
     ).status_code == 404
     assert client.delete(
         f"/api/ingestion/uploads/{upload_id}", headers=headers_b
+    ).status_code == 404
+    appliance = client.post(
+        "/api/appliances",
+        headers=headers_a,
+        json={
+            "name": "Heat pump",
+            "rated_watts": 1200,
+            "hours_per_day": 3,
+            "quantity": 1,
+        },
+    )
+    assert appliance.status_code == 201
+    appliance_id = appliance.json()["id"]
+    assert len(client.get("/api/appliances", headers=headers_a).json()["appliances"]) == 1
+    assert client.get("/api/appliances", headers=headers_b).json()["appliances"] == []
+    assert client.delete(
+        f"/api/appliances/{appliance_id}", headers=headers_b
     ).status_code == 404
 
     own_forecast = client.get(
@@ -291,11 +336,21 @@ def test_users_cannot_read_or_delete_each_others_bills_uploads_or_profile(client
     ).json()
     assert other_forecast["has_data"] is False
     assert other_forecast["total_predicted_consumption_kwh"] is None
-    assert user_a["user"]["id"] != user_b["user"]["id"]
+
+
+def test_missing_workspace_header_uses_public_workspace(client):
+    profile = client.get("/api/profile")
+    assert profile.status_code == 200
+    assert profile.json()["user"]["workspace_id"] == "public-workspace"
+
+
+def test_empty_workspace_header_is_not_treated_as_public_workspace(client):
+    response = client.get("/api/profile", headers={"X-Workspace-Id": ""})
+    assert response.status_code == 422
 
 
 def test_upload_requires_explicit_consumption_column(client):
-    _, headers = _register(client, "invalid@example.test")
+    headers = {"X-Workspace-Id": "invalid-upload-workspace"}
     response = client.post(
         "/api/ingestion/upload-csv",
         headers=headers,

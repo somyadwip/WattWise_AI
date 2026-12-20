@@ -31,6 +31,15 @@ class User(Base):
     )
 
 
+class Workspace(Base):
+    __tablename__ = "workspaces"
+
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    owner_user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True
+    )
+
+
 class UserProfile(Base):
     __tablename__ = "user_profiles"
 

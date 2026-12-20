@@ -1,7 +1,7 @@
 import { useNavigate } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useSource } from "../context/SourceContext";
-import { meterQuery } from "../lib/api";
+import { isEmptyDataResponse, meterQuery } from "../lib/api";
 import { Card, EmptyState, ErrorBanner, Loading, PageHeader, SourceBanner, useResource } from "../components/ui";
 
 interface Anomaly { date: string; score: number }
@@ -21,21 +21,22 @@ export default function AnomaliesPage() {
   const { meterId } = useSource();
   const navigate = useNavigate();
   const { data, error, loading } = useResource<AnomalyResult>(`/api/ml/anomalies?${meterQuery(meterId)}`);
+  const empty = isEmptyDataResponse(data);
   return (
     <>
-      <PageHeader eyebrow="BEHAVIORAL OUTLIERS" title="Anomaly detection" description="Unusual daily consumption patterns identified by ScratchIsolationForest." />
+      <PageHeader eyebrow="BEHAVIORAL OUTLIERS" title="Anomaly detection" description="Unusual daily consumption patterns identified by the Isolation Forest model." />
       {error && <ErrorBanner message={error} />}
       {data && <SourceBanner meterId={meterId} source={data.source} coverage={data.coverage} />}
       {loading && <Loading label="Scanning consumption behavior" />}
-      {!loading && data?.has_data === false && (
+      {!loading && empty && (
         <>
           <div className="empty-telemetry">No telemetry data available</div>
           {meterId === "user"
-            ? <EmptyState reason={data.reason} onUpload={() => navigate("/ingestion")} />
+            ? <EmptyState reason={data?.reason} onUpload={() => navigate("/ingestion")} />
             : <EmptyState reason="No telemetry data is available for this source." />}
         </>
       )}
-      {!loading && data?.has_data && (
+      {!loading && data?.has_data && !empty && (
         <>
           <div className="anomaly-summary">
             <Card><small>Flagged days</small><strong>{data.anomaly_count}</strong><span>out of {data.analyzed_days} analyzed days</span></Card>
@@ -49,8 +50,8 @@ export default function AnomaliesPage() {
                 <div className="card-heading"><div><h2>Anomaly score by flagged date</h2><p>Only dates classified as unusual are shown</p></div></div>
                 <div className="chart-wrap">
                   <ResponsiveContainer width="100%" height="100%"><BarChart data={data.anomalies} margin={{ left: -16, right: 8 }}>
-                    <CartesianGrid stroke="#e9eff3" vertical={false} /><XAxis dataKey="date" tickLine={false} axisLine={false} /><YAxis tickLine={false} axisLine={false} /><Tooltip formatter={(value) => [Number(value).toFixed(4), "Anomaly score"]} />
-                    <Bar dataKey="score" fill="#0891b2" radius={[4, 4, 0, 0]} />
+                    <CartesianGrid stroke="#e9eff3" strokeDasharray="4 5" vertical={false} /><XAxis dataKey="date" tickLine={false} axisLine={false} /><YAxis tickLine={false} axisLine={false} /><Tooltip formatter={(value) => [Number(value).toFixed(4), "Anomaly score"]} />
+                      <Bar dataKey="score" fill="#fb7185" radius={[5, 5, 0, 0]} />
                   </BarChart></ResponsiveContainer>
                 </div>
               </Card>

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, errorMessage, meterQuery } from "../lib/api";
+import { api, errorMessage, isEmptyDataResponse, meterQuery } from "../lib/api";
 import { useSource } from "../context/SourceContext";
 import { Card, EmptyState, ErrorBanner, PageHeader, SourceBanner, useResource } from "../components/ui";
 
@@ -23,6 +23,7 @@ interface SavingsResponse {
   is_sample_tariff?: boolean;
 }
 interface RecommendationsResponse {
+  status?: string;
   has_data: boolean;
   reason?: string;
   recommendations?: { title: string; description: string; estimated_reduction_percent: number | null }[];
@@ -38,6 +39,8 @@ export default function SimulatorPage() {
   const appliances = useResource<AppliancesResponse>(meterId === "user" ? "/api/appliances" : null);
   const recommendations = useResource<RecommendationsResponse>(`/api/recommendations?${meterQuery(meterId)}`);
   const savedTariff = useResource<{ tariff: { is_sample_tariff: boolean } }>(meterId === "user" ? "/api/profile" : null);
+  const emptySavings = isEmptyDataResponse(result);
+  const emptyRecommendations = isEmptyDataResponse(recommendations.data);
 
   async function calculate(event?: FormEvent) {
     event?.preventDefault();
@@ -92,7 +95,7 @@ export default function SimulatorPage() {
       {error && <ErrorBanner message={error} />}
       {result && <SourceBanner meterId={meterId} source={result.source} coverage={result.coverage} />}
       {result?.is_sample_tariff && <div className="notice-box"><b>Sample / Prototype Benchmark Defaults</b><span>UPPCL Domestic LMV-1 rates are a sample benchmark, not an official bill quote. Customize rates in Profile & tariff.</span></div>}
-      {result?.has_data === false && <EmptyState reason={result.reason} />}
+      {emptySavings && <EmptyState reason={result?.reason} />}
       <div className="simulator-grid">
         <Card>
           <div className="card-heading"><div><h2>Consumption reduction scenario</h2><p>Estimate savings from a monthly usage reduction.</p></div></div>
@@ -100,13 +103,13 @@ export default function SimulatorPage() {
             <label>Target reduction <strong className="range-value">{reduction}%</strong><input type="range" min="1" max="50" value={reduction} onChange={(event) => setReduction(Number(event.target.value))} /></label>
             <button className="button button-primary" disabled={busy}>{busy ? "Calculating…" : "Calculate scenario"}</button>
           </form>
-          {result?.has_data && result.estimated_monthly_savings_inr != null && (
+          {result?.has_data && !emptySavings && result.estimated_monthly_savings_inr != null && (
             <div className="savings-result"><small>Estimated monthly savings</small><strong>₹{result.estimated_monthly_savings_inr.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</strong><span>Baseline {Number(result.baseline_monthly_consumption_kwh).toFixed(1)} kWh → projected {Number(result.projected_monthly_consumption_kwh).toFixed(1)} kWh</span></div>
           )}
         </Card>
         <Card>
           <div className="card-heading"><div><h2>Appliance planner</h2><p>Save personal appliance details for recommendations.</p></div></div>
-          {meterId !== "user" ? <p className="quiet-text">Select My Data (user) to manage personal appliances.</p> : (
+          {meterId !== "user" ? <p className="quiet-text">Select My Data to manage personal appliances.</p> : (
             <>
               <form className="form-stack appliance-form" onSubmit={addAppliance}>
                 <label>Appliance name<input required value={applianceForm.name} onChange={(event) => setApplianceForm({ ...applianceForm, name: event.target.value })} placeholder="Refrigerator" /></label>
@@ -124,10 +127,10 @@ export default function SimulatorPage() {
           )}
         </Card>
       </div>
-      {recommendations.data?.has_data && !!recommendations.data.recommendations?.length && (
+      {recommendations.data?.has_data && !emptyRecommendations && !!recommendations.data.recommendations?.length && (
         <section className="stats-section"><div className="section-title"><div><h2>Practical recommendations</h2><p>General suggestions from this selected data source.</p></div></div><div className="recommendation-grid">{recommendations.data.recommendations.map((item, index) => <Card key={`${item.title}-${index}`}><h3>{item.title}</h3><p>{item.description}</p>{item.estimated_reduction_percent != null && <span className="status-tag">{item.estimated_reduction_percent}% potential reduction</span>}</Card>)}</div></section>
       )}
-      {recommendations.data?.has_data === false && <div className="subtle-note">{recommendations.data.reason}</div>}
+      {emptyRecommendations && <div className="subtle-note">{recommendations.data?.reason}</div>}
       {meterId === "user" && savedTariff.data && !savedTariff.data.tariff.is_sample_tariff && <p className="subtle-note">Your custom tariff is being used for this estimate.</p>}
     </>
   );
