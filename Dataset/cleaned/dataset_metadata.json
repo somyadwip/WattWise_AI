@@ -1,0 +1,56 @@
+{
+  "MH01": {
+    "feeder_id": "MH01",
+    "location": "Mathura",
+    "feeder_type": "Peri-Urban",
+    "start_timestamp": "2019-05-01T00:00:00",
+    "end_timestamp": "2021-02-17T23:00:00",
+    "calendar_days": 659,
+    "observed_dates": 399,
+    "complete_observed_days": 397,
+    "incomplete_observed_days": 2,
+    "missing_calendar_days": 260,
+    "interval_minutes": 3.0,
+    "expected_intervals_per_hour": 20,
+    "expected_hours": 15816,
+    "observed_hours": 9553,
+    "complete_hours": 9548,
+    "incomplete_hours": 6268,
+    "expected_intervals": 316320,
+    "observed_intervals": 191025,
+    "missing_intervals": 125295,
+    "coverage_pct": 60.389795144157816,
+    "source_files": [
+      "CEEW - Smart meter data Mathura 2019.csv",
+      "CEEW - Smart meter data Mathura 2020.csv",
+      "SM Cleaned Data MH2021.csv"
+    ]
+  },
+  "BR02": {
+    "feeder_id": "BR02",
+    "location": "Bareilly",
+    "feeder_type": "Urban Municipal",
+    "start_timestamp": "2019-07-10T00:00:00",
+    "end_timestamp": "2021-03-07T23:00:00",
+    "calendar_days": 607,
+    "observed_dates": 405,
+    "complete_observed_days": 405,
+    "incomplete_observed_days": 0,
+    "missing_calendar_days": 202,
+    "interval_minutes": 3.0,
+    "expected_intervals_per_hour": 20,
+    "expected_hours": 14568,
+    "observed_hours": 9720,
+    "complete_hours": 9720,
+    "incomplete_hours": 4848,
+    "expected_intervals": 291360,
+    "observed_intervals": 194400,
+    "missing_intervals": 96960,
+    "coverage_pct": 66.72158154859967,
+    "source_files": [
+      "CEEW - Smart meter data Bareilly 2020.csv",
+      "CEEW - Smart meter data Bareilly 2021.csv",
+      "SM Cleaned Data BR2019.csv"
+    ]
+  }
+}

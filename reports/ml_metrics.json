@@ -1,0 +1,60 @@
+{
+  "MH01": {
+    "training_samples": 306,
+    "test_samples": 77,
+    "models": {
+      "ridge": {
+        "mae": 0.9491062180420855,
+        "rmse": 1.1867589910592047,
+        "mape": 0.30457231242575833,
+        "r2": 0.38613236949890506
+      },
+      "random_forest": {
+        "mae": 0.9052226991591018,
+        "rmse": 1.1531747157685857,
+        "mape": 0.29151804210814836,
+        "r2": 0.4203846275093158
+      }
+    },
+    "selected_ridge_alpha": 1.0,
+    "ridge_validation_rmse": 1.6792893861018683,
+    "selected_random_forest": {
+      "n_estimators": 20,
+      "max_depth": 8,
+      "min_samples_split": 2
+    },
+    "random_forest_validation_rmse": 1.629585537821544,
+    "anomaly_count": 4,
+    "anomaly_test_samples": 77,
+    "anomaly_rate": 0.05194805194805195
+  },
+  "BR02": {
+    "training_samples": 312,
+    "test_samples": 79,
+    "models": {
+      "ridge": {
+        "mae": 0.683572060918553,
+        "rmse": 0.8791599089744531,
+        "mape": 0.3315687733192759,
+        "r2": 0.5598329851051569
+      },
+      "random_forest": {
+        "mae": 0.7769845998508008,
+        "rmse": 0.9938194085997554,
+        "mape": 0.4044689167669679,
+        "r2": 0.4375334608829019
+      }
+    },
+    "selected_ridge_alpha": 10.0,
+    "ridge_validation_rmse": 1.1789649253653323,
+    "selected_random_forest": {
+      "n_estimators": 20,
+      "max_depth": 4,
+      "min_samples_split": 2
+    },
+    "random_forest_validation_rmse": 1.777476650004531,
+    "anomaly_count": 6,
+    "anomaly_test_samples": 79,
+    "anomaly_rate": 0.0759493670886076
+  }
+}

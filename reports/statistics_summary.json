@@ -1,0 +1,46 @@
+{
+  "MH01": {
+    "count": 399,
+    "mean": 4.952699248120302,
+    "median": 4.823,
+    "std": 2.287352827959058,
+    "iqr": 3.5255000000000005,
+    "skewness": 0.2972087630683729,
+    "kurtosis_excess": -0.6150360831083623,
+    "peak_to_average_ratio": 2.2961216561486175,
+    "weekday_vs_weekend": {
+      "weekday_count": 274,
+      "weekend_count": 125,
+      "weekday_mean_kwh": 4.913970802919709,
+      "weekend_mean_kwh": 5.037592000000001,
+      "weekend_minus_weekday_kwh": 0.12362119708029162
+    },
+    "lag_autocorrelations": {
+      "1": 0.8249233487490577,
+      "7": 0.7039847004873783,
+      "30": 0.3504531910534168
+    }
+  },
+  "BR02": {
+    "count": 405,
+    "mean": 4.9332172839506185,
+    "median": 4.564000000000001,
+    "std": 2.7584665370163806,
+    "iqr": 4.02,
+    "skewness": 0.6792036299052622,
+    "kurtosis_excess": -0.28249630969506656,
+    "peak_to_average_ratio": 2.5796552771761903,
+    "weekday_vs_weekend": {
+      "weekday_count": 287,
+      "weekend_count": 118,
+      "weekday_mean_kwh": 5.0212787456446,
+      "weekend_mean_kwh": 4.719033898305087,
+      "weekend_minus_weekday_kwh": -0.3022448473395132
+    },
+    "lag_autocorrelations": {
+      "1": 0.9021424713875915,
+      "7": 0.7985094873945562,
+      "30": 0.46457980943026356
+    }
+  }
+}

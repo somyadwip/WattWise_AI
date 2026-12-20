@@ -1,0 +1,52 @@
+{
+  "feature_names": [
+    "lag_1",
+    "lag_2",
+    "lag_3",
+    "lag_7",
+    "lag_14",
+    "rolling_mean_7",
+    "rolling_std_7",
+    "rolling_mean_14",
+    "days_since_prev_obs",
+    "day_of_week_sin",
+    "day_of_week_cos",
+    "day_of_year_sin",
+    "day_of_year_cos"
+  ],
+  "split": "chronological 80% train / 20% test",
+  "training_samples": 306,
+  "test_samples": 77,
+  "selected_ridge_alpha": 1.0,
+  "ridge_validation_rmse": 1.6792893861018683,
+  "ridge_validation_grid": {
+    "0.1": 1.6807162289467659,
+    "1.0": 1.6792893861018683,
+    "10.0": 1.6802307850481157,
+    "50.0": 1.6955624968809322,
+    "100.0": 1.7093660740847212
+  },
+  "selected_random_forest": {
+    "n_estimators": 20,
+    "max_depth": 8,
+    "min_samples_split": 2
+  },
+  "random_forest_validation_rmse": 1.629585537821544,
+  "random_forest_validation_grid": {
+    "20:4:2": 1.6648987984320653,
+    "20:4:5": 1.6479921595871794,
+    "20:8:2": 1.629585537821544,
+    "20:8:5": 1.6730308523117656,
+    "40:4:2": 1.6695153182090232,
+    "40:4:5": 1.6534015139004954,
+    "40:8:2": 1.659009975851929,
+    "40:8:5": 1.6783791313501213
+  },
+  "anomaly_feature_names": [
+    "consumption_kwh",
+    "day_over_day_change_kwh",
+    "deviation_from_7day_mean_kwh",
+    "hourly_peak_to_mean_ratio"
+  ],
+  "anomaly_training_samples": 306
+}
