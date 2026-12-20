@@ -5,6 +5,10 @@ import pandas as pd
 
 from model.predict import forecast_next_day, predict_feeder
 from model.train import train_models
+from src.preprocess import (
+    build_time_series_features,
+    chronological_train_validation_test_split,
+)
 
 
 def test_training_writes_real_metrics_and_forecast_artifacts(tmp_path):
@@ -30,7 +34,30 @@ def test_training_writes_real_metrics_and_forecast_artifacts(tmp_path):
 
     metrics = train_models(cleaned, artifacts, reports)
     assert set(metrics) == {"MH01", "BR02"}
-    assert metrics["MH01"]["test_samples"] >= 20
+    expected_daily = pd.read_csv(cleaned / "MH01_daily.csv", parse_dates=["date"])
+    features, target = build_time_series_features(expected_daily)
+    x_train, x_validation, x_test, y_train, y_validation, y_test = (
+        chronological_train_validation_test_split(
+            features.to_numpy(), target.to_numpy()
+        )
+    )
+    result = metrics["MH01"]
+    assert (
+        result["train_samples"],
+        result["validation_samples"],
+        result["test_samples"],
+    ) == (len(y_train), len(y_validation), len(y_test))
+    assert result["final_fit_samples"] == len(y_train) + len(y_validation)
+    assert set(result["train_metrics"]) == {"ridge", "random_forest"}
+    assert set(result["validation_metrics"]) == {"ridge", "random_forest"}
+    assert set(result["test_metrics"]) == {"ridge", "random_forest"}
+    assert {"mae", "rmse", "mape", "r2"} == set(
+        result["train_metrics"]["ridge"]
+    )
+    assert (reports / "ml_metrics.json").is_file()
+    assert "70% training / 15% validation / 15% test" in (
+        reports / "ML_REPORT.md"
+    ).read_text()
     assert {"mae", "rmse", "mape", "r2"} == set(
         metrics["MH01"]["models"]["ridge"]
     )
@@ -38,6 +65,20 @@ def test_training_writes_real_metrics_and_forecast_artifacts(tmp_path):
     saved = json.loads((artifacts / "MH01_ridge.json").read_text())
     assert len(saved["coefficients"]) == 13
     metadata = json.loads((artifacts / "MH01_metadata.json").read_text())
+    assert metadata["split"] == (
+        "chronological 70% train / 15% validation / 15% test"
+    )
+    assert metadata["train_samples"] == len(y_train)
+    assert metadata["validation_samples"] == len(y_validation)
+    assert metadata["test_samples"] == len(y_test)
+    assert metadata["final_fit_samples"] == len(y_train) + len(y_validation)
+    assert metadata["train_metrics"] == result["train_metrics"]
+    assert metadata["validation_metrics"] == result["validation_metrics"]
+    assert metadata["test_metrics"] == result["test_metrics"]
+    assert metadata["anomaly_training_samples"] == len(y_train)
+    assert metadata["anomaly_test_samples"] == len(y_test)
+    with np.load(artifacts / "MH01_scaler.npz") as scaler:
+        assert np.allclose(scaler["mean"], x_train.mean(axis=0))
     assert metadata["anomaly_feature_names"] == [
         "consumption_kwh",
         "day_over_day_change_kwh",

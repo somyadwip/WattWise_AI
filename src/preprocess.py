@@ -67,6 +67,50 @@ def chronological_train_test_split(
     return x[:split_at], x[split_at:], y[:split_at], y[split_at:]
 
 
+def chronological_train_validation_test_split(
+    features: np.ndarray,
+    target: np.ndarray,
+    train_size: float = 0.7,
+    validation_size: float = 0.15,
+) -> tuple[
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+]:
+    """Split arrays chronologically into training, validation, and test partitions."""
+    x = np.asarray(features)
+    y = np.asarray(target)
+    if x.ndim != 2 or y.ndim not in (1, 2):
+        raise ValueError("Expected 2D features and a 1D or 2D target.")
+    if len(x) != len(y) or len(x) < 3:
+        raise ValueError("Features and target must have equal lengths of at least three.")
+    if (
+        not 0 < train_size < 1
+        or not 0 < validation_size < 1
+        or train_size + validation_size >= 1
+    ):
+        raise ValueError(
+            "Training and validation sizes must be positive and sum to less than one."
+        )
+
+    train_end = int(len(x) * train_size)
+    validation_end = int(len(x) * (train_size + validation_size))
+    if train_end < 1 or validation_end <= train_end or validation_end >= len(x):
+        raise ValueError("Each chronological partition must contain at least one row.")
+
+    return (
+        x[:train_end],
+        x[train_end:validation_end],
+        x[validation_end:],
+        y[:train_end],
+        y[train_end:validation_end],
+        y[validation_end:],
+    )
+
+
 def build_time_series_features(
     daily: pd.DataFrame,
     target_col: str = "consumption_kwh",

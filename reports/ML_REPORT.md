@@ -1,29 +1,41 @@
 # WattWise AI — Phase 1 ML Report
 
-Evaluation uses a chronological 80/20 split. MAPE is reported as a percentage; zero-valued targets are excluded from its denominator.
+Evaluation uses an ordered 70% training / 15% validation / 15% test split with no shuffling. The scaler is fit on Training only. Hyperparameters are selected on Validation; selected regressors are refit on Train+Validation before final evaluation on the untouched Test partition. MAPE is reported as a percentage; zero-valued targets are excluded from its denominator.
 
 ## MH01
 
-- Training samples: 306
-- Test samples: 77
-- Isolation Forest anomalies in test: 4 / 77 (5.19%)
-- Selected Ridge alpha (internal validation): 1.0
-- Selected Random Forest parameters (internal validation): {'n_estimators': 20, 'max_depth': 8, 'min_samples_split': 2}
+- Split samples: Train 268, Validation 57, Test 58
+- Final regression fit samples (Train+Validation): 325
+- Isolation Forest fit samples (Training only): 268
+- Isolation Forest anomalies in untouched Test: 6 / 58 (10.34%)
+- Selected Ridge alpha (internal validation): 0.1
+- Selected Random Forest parameters (internal validation): {'n_estimators': 40, 'max_depth': 8, 'min_samples_split': 5}
+- Validation RMSE: Ridge 1.5215, Random Forest 1.5321
 
-| Model | MAE (kWh) | RMSE (kWh) | MAPE (%) | R² |
-|---|---:|---:|---:|---:|
-| ridge | 0.9491 | 1.1868 | 30.46 | 0.3861 |
-| random_forest | 0.9052 | 1.1532 | 29.15 | 0.4204 |
+| Model | Partition | MAE (kWh) | RMSE (kWh) | MAPE (%) | R² |
+|---|---|---:|---:|---:|---:|
+| ridge | Train | 0.7739 | 1.0462 | 25.09 | 0.8112 |
+| ridge | Validation | 1.1813 | 1.5215 | 20.89 | 0.2436 |
+| ridge | Test | 0.9413 | 1.1876 | 34.03 | -0.2566 |
+| random_forest | Train | 0.4203 | 0.5650 | 15.10 | 0.9449 |
+| random_forest | Validation | 1.2118 | 1.5321 | 20.36 | 0.2329 |
+| random_forest | Test | 0.7895 | 1.0763 | 30.18 | -0.0320 |
 
 ## BR02
 
-- Training samples: 312
-- Test samples: 79
-- Isolation Forest anomalies in test: 6 / 79 (7.59%)
-- Selected Ridge alpha (internal validation): 10.0
-- Selected Random Forest parameters (internal validation): {'n_estimators': 20, 'max_depth': 4, 'min_samples_split': 2}
+- Split samples: Train 273, Validation 59, Test 59
+- Final regression fit samples (Train+Validation): 332
+- Isolation Forest fit samples (Training only): 273
+- Isolation Forest anomalies in untouched Test: 2 / 59 (3.39%)
+- Selected Ridge alpha (internal validation): 100.0
+- Selected Random Forest parameters (internal validation): {'n_estimators': 40, 'max_depth': 8, 'min_samples_split': 2}
+- Validation RMSE: Ridge 0.9403, Random Forest 1.0717
 
-| Model | MAE (kWh) | RMSE (kWh) | MAPE (%) | R² |
-|---|---:|---:|---:|---:|
-| ridge | 0.6836 | 0.8792 | 33.16 | 0.5598 |
-| random_forest | 0.7770 | 0.9938 | 40.45 | 0.4375 |
+| Model | Partition | MAE (kWh) | RMSE (kWh) | MAPE (%) | R² |
+|---|---|---:|---:|---:|---:|
+| ridge | Train | 0.8926 | 1.1757 | 24.19 | 0.8094 |
+| ridge | Validation | 0.7701 | 0.9403 | 13.87 | 0.8606 |
+| ridge | Test | 0.6755 | 0.8863 | 38.63 | 0.2156 |
+| random_forest | Train | 0.4761 | 0.6235 | 12.72 | 0.9464 |
+| random_forest | Validation | 0.8597 | 1.0717 | 14.69 | 0.8189 |
+| random_forest | Test | 0.7832 | 1.0217 | 43.73 | -0.0424 |

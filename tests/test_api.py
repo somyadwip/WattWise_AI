@@ -145,8 +145,12 @@ def test_historical_statistics_forecasts_anomalies_and_reports_are_available(cli
         "/api/ml/anomalies", params={"meter_id": "MH01"}
     ).json()
     assert anomalies["has_data"] is True
-    assert anomalies["anomaly_count"] == 20
-    assert len(anomalies["anomalies"]) == 20
+    assert anomalies["anomaly_count"] == len(anomalies["anomalies"])
+    assert anomalies["analyzed_days"] > 0
+    assert math.isclose(
+        anomalies["anomaly_rate"],
+        anomalies["anomaly_count"] / anomalies["analyzed_days"],
+    )
 
     models = client.get("/api/ml/models").json()
     assert models["models"]["MH01"]["ridge"]["implementation"] == "ScratchRidgeRegression"

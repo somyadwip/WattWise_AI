@@ -17,7 +17,7 @@ from src.preprocess import (
     ScratchStandardScaler,
     build_anomaly_features,
     build_time_series_features,
-    chronological_train_test_split,
+    chronological_train_validation_test_split,
 )
 
 RIDGE_ALPHA_GRID = (0.1, 1.0, 10.0, 50.0, 100.0)
@@ -27,6 +27,17 @@ FOREST_GRID = tuple(
     for max_depth in (4, 8)
     for min_samples_split in (2, 5)
 )
+
+
+def _regression_metrics(
+    actual: np.ndarray, predicted: np.ndarray
+) -> dict[str, float]:
+    return {
+        "mae": mae(actual, predicted),
+        "rmse": rmse(actual, predicted),
+        "mape": mape(actual, predicted),
+        "r2": r2_score(actual, predicted),
+    }
 
 
 def train_models(
@@ -53,31 +64,50 @@ def train_models(
                 f"{feeder_id} has only {len(features)} usable daily samples; "
                 "at least 10 are required for a chronological evaluation."
             )
-        x_train, x_test, y_train, y_test = chronological_train_test_split(
-            features.to_numpy(), target.to_numpy(), test_size=0.2
+        (
+            x_train,
+            x_validation,
+            x_test,
+            y_train,
+            y_validation,
+            y_test,
+        ) = chronological_train_validation_test_split(
+            features.to_numpy(), target.to_numpy()
         )
-        split_at = len(x_train)
-        test_dates = features.index[split_at:]
-        validation_at = int(len(x_train) * 0.8)
-        if validation_at < 2 or validation_at >= len(x_train):
-            raise ValueError(f"{feeder_id} has too few training rows for tuning.")
-        x_fit, x_validation = x_train[:validation_at], x_train[validation_at:]
-        y_fit, y_validation = y_train[:validation_at], y_train[validation_at:]
+        train_samples = len(y_train)
+        validation_samples = len(y_validation)
+        test_samples = len(y_test)
+        validation_end = train_samples + validation_samples
+        train_dates = features.index[:train_samples]
+        validation_dates = features.index[train_samples:validation_end]
+        test_dates = features.index[validation_end:]
 
-        validation_scaler = ScratchStandardScaler().fit(x_fit)
-        x_fit_scaled = validation_scaler.transform(x_fit)
-        x_validation_scaled = validation_scaler.transform(x_validation)
-        ridge_validation = {}
+        scaler = ScratchStandardScaler().fit(x_train)
+        x_train_scaled = scaler.transform(x_train)
+        x_validation_scaled = scaler.transform(x_validation)
+        x_test_scaled = scaler.transform(x_test)
+
+        ridge_validation: dict[float, float] = {}
+        ridge_candidates: dict[float, ScratchRidgeRegression] = {}
         for alpha in RIDGE_ALPHA_GRID:
             candidate = ScratchRidgeRegression(alpha=alpha).fit(
-                x_fit_scaled, y_fit
+                x_train_scaled, y_train
             )
+            ridge_candidates[alpha] = candidate
             ridge_validation[alpha] = rmse(
                 y_validation, candidate.predict(x_validation_scaled)
             )
         selected_alpha = min(ridge_validation, key=ridge_validation.get)
+        selected_ridge_candidate = ridge_candidates[selected_alpha]
+        ridge_train_metrics = _regression_metrics(
+            y_train, selected_ridge_candidate.predict(x_train_scaled)
+        )
+        ridge_validation_metrics = _regression_metrics(
+            y_validation, selected_ridge_candidate.predict(x_validation_scaled)
+        )
 
-        forest_validation = {}
+        forest_validation: dict[str, float] = {}
+        forest_candidates: dict[str, ScratchRandomForestRegressor] = {}
         for n_estimators, max_depth, min_samples_split in FOREST_GRID:
             candidate = ScratchRandomForestRegressor(
                 n_estimators=n_estimators,
@@ -86,21 +116,30 @@ def train_models(
                 min_samples_leaf=2,
                 max_features="sqrt",
                 random_state=42,
-            ).fit(x_fit_scaled, y_fit)
+            ).fit(x_train_scaled, y_train)
             key = f"{n_estimators}:{max_depth}:{min_samples_split}"
+            forest_candidates[key] = candidate
             forest_validation[key] = rmse(
                 y_validation, candidate.predict(x_validation_scaled)
             )
         selected_forest = min(forest_validation, key=forest_validation.get)
+        selected_forest_candidate = forest_candidates[selected_forest]
         selected_n_estimators, selected_max_depth, selected_min_samples_split = (
             int(value) for value in selected_forest.split(":")
         )
+        forest_train_metrics = _regression_metrics(
+            y_train, selected_forest_candidate.predict(x_train_scaled)
+        )
+        forest_validation_metrics = _regression_metrics(
+            y_validation, selected_forest_candidate.predict(x_validation_scaled)
+        )
 
-        scaler = ScratchStandardScaler().fit(x_train)
-        x_train_scaled = scaler.transform(x_train)
-        x_test_scaled = scaler.transform(x_test)
+        x_train_validation_scaled = np.concatenate(
+            [x_train_scaled, x_validation_scaled], axis=0
+        )
+        y_train_validation = np.concatenate([y_train, y_validation], axis=0)
         ridge = ScratchRidgeRegression(alpha=selected_alpha).fit(
-            x_train_scaled, y_train
+            x_train_validation_scaled, y_train_validation
         )
         forest = ScratchRandomForestRegressor(
             n_estimators=selected_n_estimators,
@@ -109,12 +148,12 @@ def train_models(
             min_samples_leaf=2,
             max_features="sqrt",
             random_state=42,
-        ).fit(x_train_scaled, y_train)
+        ).fit(x_train_validation_scaled, y_train_validation)
 
         anomaly_features = build_anomaly_features(
             daily, hourly, dates=features.index
         )
-        anomaly_train = anomaly_features.loc[features.index[:split_at]]
+        anomaly_train = anomaly_features.loc[train_dates]
         anomaly_test = anomaly_features.loc[test_dates]
         isolation = ScratchIsolationForest(
             n_estimators=100,
@@ -127,20 +166,30 @@ def train_models(
             "ridge": ridge.predict(x_test_scaled),
             "random_forest": forest.predict(x_test_scaled),
         }
-        model_metrics = {}
-        for model_name, predicted in predictions_by_model.items():
-            model_metrics[model_name] = {
-                "mae": mae(y_test, predicted),
-                "rmse": rmse(y_test, predicted),
-                "mape": mape(y_test, predicted),
-                "r2": r2_score(y_test, predicted),
-            }
+        model_metrics = {
+            model_name: _regression_metrics(y_test, predicted)
+            for model_name, predicted in predictions_by_model.items()
+        }
+        train_metrics = {
+            "ridge": ridge_train_metrics,
+            "random_forest": forest_train_metrics,
+        }
+        validation_metrics = {
+            "ridge": ridge_validation_metrics,
+            "random_forest": forest_validation_metrics,
+        }
 
         anomaly_labels = isolation.predict(anomaly_test.to_numpy())
         anomaly_scores = isolation.score_samples(anomaly_test.to_numpy())
         results[feeder_id] = {
-            "training_samples": int(len(y_train)),
-            "test_samples": int(len(y_test)),
+            "training_samples": int(train_samples),
+            "train_samples": int(train_samples),
+            "validation_samples": int(validation_samples),
+            "test_samples": int(test_samples),
+            "final_fit_samples": int(train_samples + validation_samples),
+            "train_metrics": train_metrics,
+            "validation_metrics": validation_metrics,
+            "test_metrics": model_metrics,
             "models": model_metrics,
             "selected_ridge_alpha": selected_alpha,
             "ridge_validation_rmse": ridge_validation[selected_alpha],
@@ -151,6 +200,7 @@ def train_models(
             },
             "random_forest_validation_rmse": forest_validation[selected_forest],
             "anomaly_count": int(np.count_nonzero(anomaly_labels == -1)),
+            "anomaly_training_samples": int(len(anomaly_train)),
             "anomaly_test_samples": int(len(anomaly_labels)),
             "anomaly_rate": float(np.mean(anomaly_labels == -1)),
         }
@@ -181,9 +231,20 @@ def train_models(
             json.dumps(
                 {
                     "feature_names": features.columns.tolist(),
-                    "split": "chronological 80% train / 20% test",
-                    "training_samples": int(len(y_train)),
-                    "test_samples": int(len(y_test)),
+                    "split": "chronological 70% train / 15% validation / 15% test",
+                    "split_percentages": {
+                        "train": 0.7,
+                        "validation": 0.15,
+                        "test": 0.15,
+                    },
+                    "training_samples": int(train_samples),
+                    "train_samples": int(train_samples),
+                    "validation_samples": int(validation_samples),
+                    "test_samples": int(test_samples),
+                    "final_fit_samples": int(train_samples + validation_samples),
+                    "train_metrics": train_metrics,
+                    "validation_metrics": validation_metrics,
+                    "test_metrics": model_metrics,
                     "selected_ridge_alpha": selected_alpha,
                     "ridge_validation_rmse": ridge_validation[selected_alpha],
                     "ridge_validation_grid": {
@@ -199,6 +260,7 @@ def train_models(
                     "random_forest_validation_grid": forest_validation,
                     "anomaly_feature_names": anomaly_features.columns.tolist(),
                     "anomaly_training_samples": int(len(anomaly_train)),
+                    "anomaly_test_samples": int(len(anomaly_test)),
                 },
                 indent=2,
             ),
@@ -224,8 +286,11 @@ def _write_report(results: dict[str, dict[str, Any]], path: Path) -> None:
     lines = [
         "# WattWise AI — Phase 1 ML Report",
         "",
-        "Evaluation uses a chronological 80/20 split. MAPE is reported as a percentage; "
-        "zero-valued targets are excluded from its denominator.",
+        "Evaluation uses an ordered 70% training / 15% validation / 15% test split "
+        "with no shuffling. The scaler is fit on Training only. Hyperparameters are "
+        "selected on Validation; selected regressors are refit on Train+Validation "
+        "before final evaluation on the untouched Test partition. MAPE is reported "
+        "as a percentage; zero-valued targets are excluded from its denominator.",
         "",
     ]
     for feeder_id, result in results.items():
@@ -233,25 +298,38 @@ def _write_report(results: dict[str, dict[str, Any]], path: Path) -> None:
             [
                 f"## {feeder_id}",
                 "",
-                f"- Training samples: {result['training_samples']}",
-                f"- Test samples: {result['test_samples']}",
-                f"- Isolation Forest anomalies in test: {result['anomaly_count']} / "
-                f"{result['anomaly_test_samples']} "
+                f"- Split samples: Train {result['train_samples']}, "
+                f"Validation {result['validation_samples']}, "
+                f"Test {result['test_samples']}",
+                f"- Final regression fit samples (Train+Validation): "
+                f"{result['final_fit_samples']}",
+                f"- Isolation Forest fit samples (Training only): "
+                f"{result['anomaly_training_samples']}",
+                f"- Isolation Forest anomalies in untouched Test: "
+                f"{result['anomaly_count']} / {result['anomaly_test_samples']} "
                 f"({result['anomaly_rate'] * 100:.2f}%)",
                 f"- Selected Ridge alpha (internal validation): "
                 f"{result['selected_ridge_alpha']}",
                 f"- Selected Random Forest parameters (internal validation): "
                 f"{result['selected_random_forest']}",
+                f"- Validation RMSE: Ridge {result['ridge_validation_rmse']:.4f}, "
+                f"Random Forest {result['random_forest_validation_rmse']:.4f}",
                 "",
-                "| Model | MAE (kWh) | RMSE (kWh) | MAPE (%) | R² |",
-                "|---|---:|---:|---:|---:|",
+                "| Model | Partition | MAE (kWh) | RMSE (kWh) | MAPE (%) | R² |",
+                "|---|---|---:|---:|---:|---:|",
             ]
         )
-        for model_name, metrics in result["models"].items():
-            lines.append(
-                f"| {model_name} | {metrics['mae']:.4f} | {metrics['rmse']:.4f} | "
-                f"{metrics['mape'] * 100:.2f} | {metrics['r2']:.4f} |"
-            )
+        for model_name in ("ridge", "random_forest"):
+            for partition_name in ("train_metrics", "validation_metrics", "test_metrics"):
+                metrics = result[partition_name][model_name]
+                partition = partition_name.removesuffix("_metrics").replace(
+                    "validation", "Validation"
+                ).replace("train", "Train").replace("test", "Test")
+                lines.append(
+                    f"| {model_name} | {partition} | {metrics['mae']:.4f} | "
+                    f"{metrics['rmse']:.4f} | {metrics['mape'] * 100:.2f} | "
+                    f"{metrics['r2']:.4f} |"
+                )
         lines.append("")
     path.write_text("\n".join(lines), encoding="utf-8")
 

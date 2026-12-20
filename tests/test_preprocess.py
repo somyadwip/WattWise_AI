@@ -8,6 +8,7 @@ from src.preprocess import (
     build_next_day_features,
     build_time_series_features,
     chronological_train_test_split,
+    chronological_train_validation_test_split,
 )
 
 
@@ -34,6 +35,30 @@ def test_chronological_split_preserves_order():
     assert x_train[-1, 0] == 12
     assert x_test[0, 0] == 14
     assert y_test.tolist() == [7, 8, 9]
+
+
+def test_chronological_train_validation_test_split_has_exact_ordered_partitions():
+    x = np.arange(200).reshape(100, 2)
+    y = np.arange(100)
+    x_train, x_validation, x_test, y_train, y_validation, y_test = (
+        chronological_train_validation_test_split(x, y)
+    )
+
+    assert (len(x_train), len(x_validation), len(x_test)) == (70, 15, 15)
+    assert (len(y_train), len(y_validation), len(y_test)) == (70, 15, 15)
+    assert np.array_equal(x_train, x[:70])
+    assert np.array_equal(x_validation, x[70:85])
+    assert np.array_equal(x_test, x[85:])
+    assert np.array_equal(y_train, y[:70])
+    assert np.array_equal(y_validation, y[70:85])
+    assert np.array_equal(y_test, y[85:])
+
+
+def test_three_way_chronological_split_rejects_empty_partitions():
+    x = np.arange(6).reshape(3, 2)
+    y = np.arange(3)
+    with pytest.raises(ValueError, match="Each chronological partition"):
+        chronological_train_validation_test_split(x, y)
 
 
 def test_daily_features_use_only_prior_observations():
